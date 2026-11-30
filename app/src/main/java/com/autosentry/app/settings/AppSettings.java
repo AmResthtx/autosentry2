@@ -135,20 +135,8 @@ public final class AppSettings {
     public static List<Integer> getDashboardPids(Context context) {
         String stored = prefs(context).getString(KEY_DASHBOARD_PIDS, null);
         if (stored == null) {
-            List<Integer> defaults = new ArrayList<>();
-            // The first two numeric readings get the large gauges.
-            defaults.add(PidCatalog.ENGINE_OIL_TEMP);
-            defaults.add(PidCatalog.RPM);
-            defaults.add(0x0B);  // boost
-            defaults.add(0x42);  // battery volts
-            defaults.add(0x0F);  // intake air temp
-            defaults.add(0x2F);  // fuel level
-            defaults.add(PidCatalog.SPEED);
-            defaults.add(PidCatalog.COMPUTED_INSTANT_MPG);
-            defaults.add(PidCatalog.COMPUTED_TRIP_MPG);
-            defaults.add(PidCatalog.COMPUTED_TRIP_MILES);
-            defaults.add(PidCatalog.COMPUTED_TRIP_TIME);
-            return defaults;
+            // Not customized: only tiles this truck can fill (see DashboardDefaults).
+            return DashboardDefaults.forTruck(getSupportedPids(context));
         }
         List<Integer> ids = parseIds(stored);
         if (!prefs(context).getBoolean(KEY_TRIP_TIME_ADDED, false)) {

@@ -858,7 +858,12 @@ public class MainActivity extends AppCompatActivity {
         sb.append("Now: ").append(value != null ? def.formatValue(value) + " " + def.unit
                 : why != null ? "unavailable, " + why : "no reading yet").append("\n\n");
         sb.append(def.computed ? "Calculated" : "Measured by the truck").append(". ").append(def.trust.explanation).append(".\n\n");
-        if (def.request() != null) sb.append("Asked of the truck: ").append(def.request()).append("\n");
+        if (def.id == 0x42 && !supported.isEmpty() && !supported.contains(0x42)) {
+            // TrackingService fills this tile from the adapter when the truck doesn't offer 01 42.
+            sb.append("This truck doesn't report it, so the OBD adapter measures the battery at the OBD port (ATRV) instead.\n");
+        } else if (def.request() != null) {
+            sb.append("Asked of the truck: ").append(def.request()).append("\n");
+        }
         sb.append("Formula: ").append(def.formula.isEmpty() ? "the SAE J1979 formula for this reading" : def.formula).append("\n");
         sb.append("Source: ").append(def.source).append("\n\n");
         sb.append("A reading is marked confirmed only after its raw replies were captured on this truck and compared "

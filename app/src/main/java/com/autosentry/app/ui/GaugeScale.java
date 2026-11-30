@@ -105,6 +105,9 @@ public final class GaugeScale {
     public static Level level(int pidId, double value) {
         PidToleranceEngine.Tolerance tol = PidToleranceEngine.get(pidId);
         if (tol == null) return Level.OK;
+        // RPM under idle is the engine off (0) or cranking, not a fault. A real stall is told
+        // apart by EngineWatch and gets its own alert, so the gauge doesn't cry wolf at key-off.
+        if (pidId == PidCatalog.RPM && value < tol.minNormal) return Level.OK;
         if (value < tol.minNormal && value >= tol.minCritical) {
             for (int id : WARM_UP_PIDS) {
                 if (id == pidId) return Level.OK;

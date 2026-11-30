@@ -31,6 +31,14 @@ public class GaugeScaleTest {
     }
 
     @Test
+    public void engineOffOrCrankingRpmIsNotAnAlarm() {
+        assertEquals(GaugeScale.Level.OK, GaugeScale.level(PidCatalog.RPM, 0));
+        assertEquals(GaugeScale.Level.OK, GaugeScale.level(PidCatalog.RPM, 180));
+        assertEquals(GaugeScale.Level.OK, GaugeScale.level(PidCatalog.RPM, 650));
+        assertEquals(GaugeScale.Level.CRITICAL, GaugeScale.level(PidCatalog.RPM, 5000));
+    }
+
+    @Test
     public void negativeSentinelFloorBecomesZero() {
         assertEquals(0, GaugeScale.forPid(ENGINE_LOAD).min, 0);
         assertEquals(120, GaugeScale.forPid(ENGINE_LOAD).max, 0);

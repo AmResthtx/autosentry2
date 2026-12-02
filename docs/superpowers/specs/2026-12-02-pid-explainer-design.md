@@ -1,6 +1,6 @@
 # "What does this reading mean?" — design
 
-Date: 2026-12-02. Status: draft for owner approval.
+Date: 2026-12-02. Status: approved by the owner 2026-12-02.
 
 ## Why
 
@@ -126,7 +126,14 @@ reading it shows, and let the owner ask follow-up questions.
 - Runtime: llama.cpp on the tablet (Unsloth exports GGUF directly). Runs on a background
   thread; the verdict and the written text show at once, the model's words fill in after.
 - **Model download:** not inside the APK. The first time the owner taps Explain, the app offers
-  to download the model (~0.5 GB) over Wi-Fi from a fixed URL and checks its SHA-256. Without the
+  to download the model (~0.5 GB) over Wi-Fi and checks its SHA-256 (built into the app).
+  The file is an asset on its own GitHub release of this repo (public, so no login), under a
+  fixed tag such as `model-explainer-v1`, giving a stable URL
+  `https://github.com/AmResthtx/autosentry2/releases/download/<tag>/<file>.gguf`.
+  That release must **not** be marked "latest": `site/index.html` links its Download buttons
+  to `releases/latest`, which must keep pointing at the APK. Its tag must not end in
+  `-buildN`, which `build.yml` reads as an app build number. A new model gets a new tag and a
+  new hash in the app; the old release stays so older app versions keep working. Without the
   model, Explain shows the Phase 1 text. The APK size stays as it is.
 - **Follow-ups:** each question is sent with a fresh facts block plus the last two questions and
   answers from the open dialog. Nothing is saved after the dialog closes.
@@ -148,6 +155,8 @@ reading it shows, and let the owner ask follow-up questions.
 - Approach 1 (table plus small model).
 - Qwen3-0.6B as the model.
 - Unsloth for fine-tuning.
+- Stock (not abliterated) base model.
+- Model file hosted as a GitHub release asset of this repo.
 
 ## Calls made by Claude (owner can overrule)
 
@@ -156,7 +165,6 @@ reading it shows, and let the owner ask follow-up questions.
 - Fallback to written text whenever the model's answer fails the number/verdict check.
 - Model downloaded on first use, not bundled in the APK.
 - llama.cpp as the on-device runtime.
-- Base model is stock Qwen3-0.6B, not abliterated (see open questions).
 
 ## Left to the builder
 
@@ -165,11 +173,3 @@ reading it shows, and let the owner ask follow-up questions.
   prebuilt library), as long as it works on minSdk 24.
 - Prompt template wording, LoRA settings, number of training steps.
 - Which larger model drafts the training answers.
-
-## Open questions for the owner
-
-1. **Abliterated or stock base?** Explaining readings doesn't trigger refusals, and
-   abliteration costs a little quality. Recommendation: stock. Swapping to an existing
-   abliterated Qwen3-0.6B is a one-line change in the training notebook if you still want it.
-2. **Where the model file is hosted** for the download: a Hugging Face repo under your account
-   (public, free) or a GitHub release asset on this repo.

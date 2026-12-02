@@ -80,7 +80,7 @@ Every owner needs a supported adapter (OBDLink MX+ or LX), so the adapter link i
 - Revenue is small (a few dollars a sale). Its real value is proving the "parts at the moment of need" model with real click and purchase numbers before we pitch bigger suppliers.
 - Amazon closes new Associates accounts that don't make **3 qualifying sales within 180 days**. Turn the tag on when the beta thread goes up, not before.
 - List the app, its Play listing once it exists, and the landing page as your sites in Associates Central. Amazon's Operating Agreement covers links inside apps, so read that section before shipping a tagged build.
-- No OBDLink or diesel-vendor affiliate programs turned up in a search, so those go through direct deals (stream 2). Ask OBDLink for an owner discount code; it's an easy yes for them.
+- No OBDLink or diesel-vendor affiliate programs turned up in a search, so those go through direct deals (stream 2). Ask OBDLink for an owner discount code; it's an easy yes for them. One lead (2026-12-01): forscan.org's Products page links the MX+ through `obdlink.com/aff/forscan-mxp`, which suggests OBDLink has an affiliate or partner program, at least for partners. Not confirmed; ask OBDLink when asking for the code.
 
 ### 5. Resale Report: $19 per truck
 

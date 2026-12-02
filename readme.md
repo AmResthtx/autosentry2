@@ -18,7 +18,8 @@ divided by estimated fuel used. These values depend on the readings and
 assumptions available to the app, so they are estimates rather than a direct
 measurement of fuel economy by the truck computer.
 
-The trip MPG display is simulator-only today. Real MPG for the target 2000
+Trip MPG shows only when the truck reports MAF or fuel rate, so it doesn't
+show on the target truck yet. Real MPG for the target 2000
 F-250 7.3L is still in progress: this engine has no MAF sensor, and it may not
 answer the standard fuel-rate PID. Ford's fuel-quantity PID (MFDES) is
 experimental and must be validated on the truck before it can be used.
@@ -135,7 +136,7 @@ labeled and won't change diagnostic readings or maintenance guidance.
 
 ## What we're adding
 
-**Already working:** auto-start at key-on, live dashboard, simulated trip MPG,
+**Already working:** auto-start at key-on, live dashboard,
 mileage and engine-hour tracking, oil
 life, service schedule with due-soon alerts, a maintenance log with photos,
 a setup wizard, and a key-on check with crank timing on every start.
@@ -143,14 +144,13 @@ a setup wizard, and a key-on check with crank timing on every start.
 **In progress, in priority order:**
 
 1. **Last-service estimates at setup.** Ask the owner when each item was
-   last done. Today an item with no record never alerts, so it never shows
-   a part.
+   last done. Today an item with no record counts from the day AutoSentry
+   started tracking, so its first alert can come long after it was really due.
 2. **One system for every item.** Oil moves into the general schedule
    instead of running on its own.
-3. **Engine hours and time limits for every item.** Today most items count
-   miles only. Engine hours are tracked for oil only, and the month limits
-   are set but never checked, so a truck that sits never gets a
-   time-based alert.
+3. **Engine hours for every item.** Items are checked by miles and by
+   months, whichever comes first. Engine hours are tracked for oil only,
+   and oil life still counts miles only, so idling adds no oil wear.
 4. **Fuel filter rule.** Every other oil change on the stock filter, with
    a stock vs. aftermarket filter setting.
 5. **Verification level on every record.** From "bought through

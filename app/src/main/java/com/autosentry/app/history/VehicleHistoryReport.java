@@ -16,9 +16,8 @@ import java.util.stream.Collectors;
  * This is AutoSentry's private version of vehicle history (not carfax).
  * It proves maintenance, upgrades, and reliability to potential buyers.
  *
- * A truck with 100k miles and a complete service history can command
- * a 10-20% premium over a truck with unknown history.
- * A truck missing maintenance records is a "dice roll" for any buyer.
+ * The report shows no dollar or percent value figures: none have a source yet,
+ * and the app doesn't state numbers it can't back up.
  *
  * AutoSentry enables owners to prove their investment and builders to
  * showcase their work.
@@ -45,7 +44,7 @@ public class VehicleHistoryReport {
 
         sb.append("=== VEHICLE HISTORY REPORT ===\n\n");
         sb.append("Current Mileage: ").append(String.format("%.0f", profile.odometerMiles)).append(" miles\n");
-        sb.append("Engine Hours: ").append(String.format("%.0f", profile.engineHoursSinceOilChange)).append(" hours\n");
+        sb.append("Engine Hours Since Oil Change: ").append(String.format("%.0f", profile.engineHoursSinceOilChange)).append(" hours\n");
         sb.append("Report Generated: ").append(dateFormat.format(new Date(now))).append("\n\n");
 
         // ===== MAINTENANCE COMPLETENESS =====
@@ -114,19 +113,15 @@ public class VehicleHistoryReport {
         if (serviceHistory.isEmpty()) {
             sb.append("Estimated Resale Impact: UNKNOWN (no history)\n");
             sb.append("Potential Buyer Perception: HIGH RISK\n");
-            sb.append("Estimated Value Impact: -10% to -20% vs comparable maintained truck\n");
         } else if (improves > neutral + lowers) {
             sb.append("Estimated Resale Impact: POSITIVE\n");
             sb.append("Potential Buyer Perception: Well-maintained, upgraded truck\n");
-            sb.append("Estimated Value Impact: +10% to +25% premium vs baseline\n");
         } else if (repairs.size() > 2 && lowers > improves) {
             sb.append("Estimated Resale Impact: CAUTION\n");
             sb.append("Potential Buyer Perception: Multiple issues, buyer skeptical\n");
-            sb.append("Estimated Value Impact: -5% to -15%\n");
         } else {
             sb.append("Estimated Resale Impact: NEUTRAL\n");
             sb.append("Potential Buyer Perception: Average maintenance\n");
-            sb.append("Estimated Value Impact: ~Baseline\n");
         }
 
         sb.append("\n").append("=== END REPORT ===");

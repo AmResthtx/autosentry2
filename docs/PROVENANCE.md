@@ -30,6 +30,12 @@ repository's LICENSE file and record it here before treating this as settled:
 | github.com/twhitehead/notes-obd2elm327edb | The `13` request and the code-count PIDs | Not checked |
 | github.com/erichexter/Carplay (`obd2/` captures) | Reply layout on a 2001 7.3L, supported-PID bitmap | Not checked |
 
+Other public facts used (facts only; no requests, bytes or text taken from these):
+
+| Source | Fact | Used for |
+|---|---|---|
+| FORScan forum, public post by the site admin, 2014-08-20: https://forum.forscan.org/viewtopic.php?t=226 | A 1999 F-350 7.3L was read over SAE J1850 PWM (Ford SCP); what matters is that pins 2 and 10 are present in the OBD port | Supports the existing 7.3L = J1850 PWM assumption (`ATTP1` fallback, PCM header). Adds no new request. |
+
 ## Adapter commands (ELM327 data sheet)
 
 | Command | Purpose | Notes |

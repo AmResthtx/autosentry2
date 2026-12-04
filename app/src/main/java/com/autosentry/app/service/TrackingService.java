@@ -11,6 +11,11 @@ import android.content.Intent;
 import android.content.IntentFilter;
 import android.content.pm.PackageManager;
 import android.content.pm.ServiceInfo;
+import android.hardware.Sensor;
+import android.hardware.SensorManager;
+import android.hardware.TriggerEvent;
+import android.hardware.TriggerEventListener;
+import android.os.BatteryManager;
 import android.os.Build;
 import android.os.Handler;
 import android.os.IBinder;
@@ -30,8 +35,10 @@ import com.autosentry.app.data.TripPoint;
 import com.autosentry.app.data.VehicleProfile;
 import com.autosentry.app.engine.CrankLog;
 import com.autosentry.app.engine.EngineWatch;
+import com.autosentry.app.engine.KeyOnKnock;
 import com.autosentry.app.engine.OilLifeEngine;
 import com.autosentry.app.engine.StallLog;
+import com.autosentry.app.engine.VoltageWatch;
 import com.autosentry.app.fuel.MpgCalculator;
 import com.autosentry.app.gps.GpsTracker;
 import com.autosentry.app.maintenance.ServiceAlertPolicy;
@@ -81,8 +88,18 @@ import java.util.concurrent.atomic.DoubleAdder;
  *   - Truck on (engine turning, trip open): full power. CPU kept awake, 4 polls
  *     a second, GPS on, a dropped link retried every second.
  *   - Truck off: low power. No wake lock, no GPS, adapter link closed so it can
- *     sleep; an exact alarm wakes the tablet every 15 s for one quick knock, and
- *     unlocking the screen or plugging in power knocks at once.
+ *     sleep; an exact alarm wakes the tablet for one quick knock — every 15 s for
+ *     2 minutes after the engine last turned (a restart or second crank), then
+ *     every 5 minutes (see KeyOnKnock). Unlocking the screen, power coming in
+ *     (a key-switched charger) or the tablet starting to move (the truck pulling
+ *     out; the low-power significant-motion sensor) knocks at once. With no power
+ *     coming in (key-switched outlet off, or unplugged) and a motion sensor to
+ *     rely on, there are no timed knocks at all: only those events wake it.
+ *   - Truck off, tablet on outside power, adapter still linked: voltage watch.
+ *     The link stays open and the adapter's own battery reading (ATRV) is read
+ *     once a second; no reset and no protocol search. A key-on drop (glow plugs)
+ *     or charging voltage asks the truck at once (see VoltageWatch); otherwise it
+ *     is asked on the KeyOnKnock schedule.
  * It is restarted on boot, app update and by a 15-minute watchdog, and only a
  * typed STOP or turning auto-tracking off keeps it down.
  */
@@ -107,8 +124,6 @@ public class TrackingService extends Service {
     private static final long POLL_INTERVAL_MS = 250L;
     // Mid-trip link loss: retry as fast as the adapter allows (a failed connect already takes ~5 s).
     private static final long RETRY_INTERVAL_MS = 1000L;
-    // Truck off: one knock this often. Covers the 7.3L's glow-plug wait between key-on and crank.
-    private static final long IDLE_CHECK_INTERVAL_MS = 15_000L;
     private static final long PERSIST_INTERVAL_MS = 1000L;
     private static final long END_TRIP_AFTER_ENGINE_OFF_MS = 120_000L;
     // A longer gap than this (reconnect, stall) is not driving time; don't bill it to the trip.
@@ -123,6 +138,15 @@ public class TrackingService extends Service {
     private static final long OIL_PROBE_RETRY_MS = 30_000L;
     // Oil temp moves slowly; reading it less often keeps the header switches off every poll.
     private static final long OIL_READ_INTERVAL_MS = 2_000L;
+    // Standard battery/module voltage (01 42). The 7.3L's PCM doesn't offer it, so the tile
+    // falls back to the adapter's own reading of the same battery at the OBD port (ATRV).
+    private static final int MODULE_VOLTS_PID = 0x42;
+    private static final long VOLTS_READ_INTERVAL_MS = 1_000L;
+    // Voltage watch: one ATRV a second, and a check that outside power is still there.
+    private static final long WATCH_TICK_MS = 1_000L;
+    private static final long WATCH_POWER_CHECK_MS = 60_000L;
+    // This many voltage reads in a row with no number means the adapter has gone quiet.
+    private static final int WATCH_MAX_BLANK_READS = 10;
     // GPS below this is parked jitter, not driving.
     private static final double GPS_MOVING_MPH = 3.0;
     private static final double STARTED_RPM = EngineWatch.RUNNING_RPM;
@@ -154,6 +178,15 @@ public class TrackingService extends Service {
     private long crankSeenAt = 0;
     private long lastOilProbe = 0;
     private long lastOilRead = 0;
+    private long lastVoltsRead = 0;
+    // Voltage watch state (poll thread only, except probeSoon).
+    private enum WatchStep { CONTINUE, STAY, LEAVE }
+    private boolean watching = false;
+    private VoltageWatch voltageWatch;
+    private long lastWatchProbe, lastWatchPowerCheck;
+    private int watchBlankReads;
+    // Screen on, power in or movement during a voltage watch: ask the truck on the next tick.
+    private volatile boolean probeSoon = false;
     // Which readings to ask for on each pass; engine and road speed are never dropped.
     private final PollPlan pollPlan = new PollPlan(PidCatalog.RPM, PidCatalog.SPEED);
     // Manifold pressure with the engine stopped this key cycle: outside air pressure, for boost.
@@ -196,6 +229,8 @@ public class TrackingService extends Service {
     private final DoubleAdder gpsGapMiles = new DoubleAdder();
     private volatile long lastGpsMovingTimestamp = 0;
     private long engineOffSince = 0;
+    // Last moment RPM was above 0 (or tracking started); sets how often a truck-off knock comes.
+    private long lastEngineTurning;
     private int connectFailures = 0;
     private double distanceSincePoint = 0;
     private double lastInstantMpg = 0;
@@ -209,10 +244,23 @@ public class TrackingService extends Service {
     private final AtomicBoolean idleWaiting = new AtomicBoolean(false);
     private PendingIntent idleCheckIntent;
 
+    // The tablet rides in the truck: when it starts moving, the truck is driving. Knock now.
+    private SensorManager sensors;
+    private Sensor motionSensor; // null on tablets without a significant-motion sensor
+    private final TriggerEventListener motionListener = new TriggerEventListener() {
+        @Override
+        public void onTrigger(TriggerEvent event) {
+            AppLog.i(TrackingService.this, TAG, "Tablet started moving; checking for the truck");
+            probeSoon = true;
+            wakeFromIdle();
+        }
+    };
+
     // Screen unlocked or power plugged in (truck-powered chargers switch on at key-on): knock now.
     private final BroadcastReceiver wakeReceiver = new BroadcastReceiver() {
         @Override
         public void onReceive(Context context, Intent intent) {
+            probeSoon = true;
             wakeFromIdle();
         }
     };
@@ -262,6 +310,9 @@ public class TrackingService extends Service {
         wakeEvents.addAction(Intent.ACTION_SCREEN_ON);
         wakeEvents.addAction(Intent.ACTION_POWER_CONNECTED);
         ContextCompat.registerReceiver(this, wakeReceiver, wakeEvents, ContextCompat.RECEIVER_NOT_EXPORTED);
+
+        sensors = getSystemService(SensorManager.class);
+        motionSensor = sensors != null ? sensors.getDefaultSensor(Sensor.TYPE_SIGNIFICANT_MOTION) : null;
     }
 
     @Override
@@ -354,6 +405,7 @@ public class TrackingService extends Service {
         lastTickTimestamp = now;
         lastPersistTimestamp = now;
         lastConnectedTimestamp = now;
+        lastEngineTurning = now;
 
         mainHandler.post(pollTask);
     }
@@ -392,10 +444,17 @@ public class TrackingService extends Service {
             ioExecutor.execute(() -> {
                 long delay = POLL_INTERVAL_MS;
                 boolean truckOff;
+                WatchStep step = WatchStep.CONTINUE;
                 try {
                     if (stopped) return;
                     realAdapter.setTrace(adapterTrace);
-                    if (!ensureConnected() || !ensureTruckAnswering()) {
+                    if (watching) step = watchTick();
+                    if (step == WatchStep.STAY) {
+                        delay = WATCH_TICK_MS; // link held: next voltage reading in a second
+                        truckOff = false;
+                    } else if (step == WatchStep.LEAVE) {
+                        truckOff = true;
+                    } else if (!ensureConnected() || !ensureTruckAnswering()) {
                         dropRequests();
                         delay = RETRY_INTERVAL_MS;
                         truckOff = activeSession == null; // mid-trip: keep retrying at full speed
@@ -412,13 +471,19 @@ public class TrackingService extends Service {
                     }
                 } catch (Exception e) {
                     AppLog.e(this, TAG, "Poll failed, will reconnect", e);
+                    watching = false;
                     handleLinkLoss();
                     delay = RETRY_INTERVAL_MS;
                     truckOff = activeSession == null;
                 }
                 if (stopped) return;
                 if (truckOff) {
-                    waitForKeyOn();
+                    if (step != WatchStep.LEAVE && realAdapter.isConnected() && onOutsidePower()) {
+                        startWatching();
+                        mainHandler.postDelayed(pollTask, WATCH_TICK_MS);
+                    } else {
+                        waitForKeyOn();
+                    }
                 } else {
                     mainHandler.postDelayed(pollTask, delay);
                 }
@@ -439,39 +504,134 @@ public class TrackingService extends Service {
      * release the wake lock, and let an exact alarm wake the tablet for the next check.
      */
     private void waitForKeyOn() {
-        finishKoeo(); // key cycle over: keep whatever the crank showed (or that it never cranked)
-        stopRecording("The truck was switched off");
+        truckWentOff();
         long now = System.currentTimeMillis();
-        onEngineEvents(engineWatch.update(now, null), now, null); // truck off: a crank still open ends as no start
-        if (realAdapter.isConnected()) {
-            realAdapter.disconnect();
-            supportedPids = Collections.emptySet();
-        }
-        engineOffSince = 0;
-        LiveReadings.clearValues();
+        if (realAdapter.isConnected()) realAdapter.disconnect();
         LiveReadings.status = "Truck off — waiting for key-on";
         updateNotification("Waiting for key-on");
-        mainHandler.post(this::stopGps);
 
+        long knockDelay = KeyOnKnock.delayMs(now - lastEngineTurning);
+        // One-shot: fires once when the tablet starts moving, so arm it again on every wait.
+        boolean motionArmed = motionSensor != null && sensors.requestTriggerSensor(motionListener, motionSensor);
+        if (motionArmed && !onOutsidePower()) {
+            // No power coming in: a key-switched outlet went dead (key off) or the tablet is
+            // unplugged. Timed knocks would only drain the battery; key-on brings power back,
+            // and driving moves the tablet. Either one, or the screen coming on, wakes us.
+            LiveReadings.status = "Truck off — waiting for key-on (no timed checks on battery)";
+            idleWaiting.set(true);
+            AlarmManager idleAlarms = getSystemService(AlarmManager.class);
+            if (idleAlarms != null) idleAlarms.cancel(idleCheckIntent);
+            if (wakeLock != null && wakeLock.isHeld()) wakeLock.release();
+            return;
+        }
         AlarmManager alarms = getSystemService(AlarmManager.class);
         boolean exactAllowed = alarms != null
                 && (Build.VERSION.SDK_INT < Build.VERSION_CODES.S || alarms.canScheduleExactAlarms());
         if (!exactAllowed) {
             // Without exact alarms nothing wakes a sleeping tablet on time, so stay awake
             // and knock on a timer rather than miss key-on.
-            mainHandler.postDelayed(pollTask, IDLE_CHECK_INTERVAL_MS);
+            mainHandler.postDelayed(pollTask, knockDelay);
             return;
         }
         idleWaiting.set(true);
         try {
             alarms.setExactAndAllowWhileIdle(AlarmManager.ELAPSED_REALTIME_WAKEUP,
-                    SystemClock.elapsedRealtime() + IDLE_CHECK_INTERVAL_MS, idleCheckIntent);
+                    SystemClock.elapsedRealtime() + knockDelay, idleCheckIntent);
         } catch (SecurityException e) {
             // Permission pulled since the check; stay awake instead (unless a wake event already took over).
-            if (idleWaiting.compareAndSet(true, false)) mainHandler.postDelayed(pollTask, IDLE_CHECK_INTERVAL_MS);
+            if (idleWaiting.compareAndSet(true, false)) mainHandler.postDelayed(pollTask, knockDelay);
             return;
         }
         if (wakeLock != null && wakeLock.isHeld()) wakeLock.release();
+    }
+
+    /** True when the tablet is getting power, whether or not the cable is the thing that changed. */
+    private boolean onOutsidePower() {
+        Intent battery = ContextCompat.registerReceiver(this, null,
+                new IntentFilter(Intent.ACTION_BATTERY_CHANGED), ContextCompat.RECEIVER_NOT_EXPORTED);
+        // Unknown counts as powered, so the timed knocks keep going rather than miss key-on.
+        return battery == null || battery.getIntExtra(BatteryManager.EXTRA_PLUGGED, 0) != 0;
+    }
+
+    /** Truck off: close out the key cycle, the recording and GPS. Shared by both ways of waiting. */
+    private void truckWentOff() {
+        finishKoeo(); // key cycle over: keep whatever the crank showed (or that it never cranked)
+        stopRecording("The truck was switched off");
+        long now = System.currentTimeMillis();
+        onEngineEvents(engineWatch.update(now, null), now, null); // truck off: a crank still open ends as no start
+        supportedPids = Collections.emptySet();
+        engineOffSince = 0;
+        LiveReadings.clearValues();
+        mainHandler.post(this::stopGps);
+    }
+
+    /**
+     * Truck off with the adapter still linked and outside power in: keep the link and watch
+     * the battery voltage instead of dropping it and reconnecting (reset + protocol search).
+     */
+    private void startWatching() {
+        truckWentOff();
+        watching = true;
+        voltageWatch = new VoltageWatch();
+        lastWatchProbe = lastWatchPowerCheck = System.currentTimeMillis();
+        watchBlankReads = 0;
+        probeSoon = false;
+        if (motionSensor != null) sensors.requestTriggerSensor(motionListener, motionSensor);
+        LiveReadings.status = "Truck off — watching battery voltage for key-on";
+        updateNotification("Waiting for key-on");
+        AppLog.i(this, TAG, "Truck off; keeping the adapter link and watching battery voltage instead of reconnecting");
+    }
+
+    /** One voltage-watch tick: read the battery, and ask the truck when it looks switched on or a check is due. */
+    private WatchStep watchTick() throws IOException {
+        long now = System.currentTimeMillis();
+        if (now - lastWatchPowerCheck >= WATCH_POWER_CHECK_MS) {
+            lastWatchPowerCheck = now;
+            if (!onOutsidePower()) {
+                AppLog.i(this, TAG, "Tablet lost outside power; dropping the adapter link to save battery");
+                watching = false;
+                return WatchStep.LEAVE;
+            }
+        }
+        realAdapter.setTrace(null); // once a second is too often for the debug log; changes are logged below
+        double volts = realAdapter.readVolts();
+        if (volts > 0) {
+            watchBlankReads = 0;
+            LiveReadings.values.put(MODULE_VOLTS_PID, volts);
+        } else if (++watchBlankReads >= WATCH_MAX_BLANK_READS) {
+            throw new IOException("Adapter stopped answering voltage reads");
+        }
+        boolean ask = probeSoon;
+        switch (voltageWatch.add(volts)) {
+            case CHANGED:
+                AppLog.i(this, TAG, String.format(Locale.US, "Parked battery: %.1f V", volts));
+                break;
+            case KEY_ON_LIKELY:
+                AppLog.i(this, TAG, String.format(Locale.US,
+                        "Voltage dropped to %.1f V from about %.1f V (key-on?); asking the truck. Last readings: %s",
+                        volts, voltageWatch.baseline(), voltageWatch.recent()));
+                ask = true;
+                break;
+            case CHARGING:
+                AppLog.i(this, TAG, String.format(Locale.US,
+                        "Voltage up to %.1f V (engine running or a charger); asking the truck", volts));
+                ask = true;
+                break;
+            default:
+                break;
+        }
+        if (!ask && now - lastWatchProbe < KeyOnKnock.delayMs(now - lastEngineTurning)) return WatchStep.STAY;
+        probeSoon = false;
+        lastWatchProbe = now;
+        realAdapter.setTrace(adapterTrace);
+        if (!ensureTruckAnswering()) {
+            LiveReadings.status = "Truck off — watching battery voltage for key-on";
+            updateNotification("Waiting for key-on");
+            return WatchStep.STAY;
+        }
+        AppLog.i(this, TAG, "Truck answered; battery readings just before: " + voltageWatch.recent());
+        watching = false;
+        return WatchStep.CONTINUE;
     }
 
     /** Ends the low-power wait early (alarm fired, screen on, power in, test asked) and polls now. */
@@ -1102,6 +1262,7 @@ public class TrackingService extends Service {
         long now = System.currentTimeMillis();
         List<Integer> standard = new ArrayList<>();
         List<Integer> ford = new ArrayList<>();
+        boolean adapterVolts = false;
         for (int id : want) {
             PidCatalog.Pid def = PidCatalog.get(id);
             if (def == null || def.computed) continue;
@@ -1109,6 +1270,8 @@ public class TrackingService extends Service {
                 ford.add(id);
             } else if (def.fordCode == null && supportedPids.contains(id)) {
                 standard.add(id);
+            } else if (id == MODULE_VOLTS_PID) {
+                adapterVolts = true; // the truck doesn't offer it; the adapter measures it below
             } else if (id != PidCatalog.ENGINE_OIL_TEMP || !pwmBus) { // oil temp on a PWM truck: Ford's PID, below
                 pollPlan.notOffered(id);
                 LiveReadings.states.put(id, PollPlan.State.NOT_OFFERED);
@@ -1118,6 +1281,12 @@ public class TrackingService extends Service {
             PidCatalog.Pid def = PidCatalog.get(id);
             double value = def.decode(realAdapter.readPid(id));
             noteReading(def, value, now, false);
+        }
+        if (adapterVolts && now - lastVoltsRead >= VOLTS_READ_INTERVAL_MS) {
+            lastVoltsRead = now;
+            double volts = realAdapter.readVolts();
+            putOrRemove(MODULE_VOLTS_PID, volts > 0 ? volts : Double.NaN);
+            LiveReadings.states.put(MODULE_VOLTS_PID, volts > 0 ? PollPlan.State.LIVE : PollPlan.State.NO_ANSWER);
         }
         if (!fordOilTemp && pwmBus && !supportedPids.contains(PidCatalog.ENGINE_OIL_TEMP)
                 && now - lastOilProbe >= OIL_PROBE_RETRY_MS) {
@@ -1156,6 +1325,7 @@ public class TrackingService extends Service {
         Double obdSpeed = LiveReadings.values.get(PidCatalog.SPEED);
         // One dropped RPM answer must not pause the trip while the truck is plainly moving.
         boolean engineRunning = (rpm != null && rpm > 0) || (obdSpeed != null && obdSpeed > 0);
+        if (engineRunning) lastEngineTurning = now;
         trackKeyOnAndCrank(now, rpm, engineRunning);
         stallLog.add(now, LiveReadings.values);
         onEngineEvents(engineWatch.update(now, rpm), now, rpm);
@@ -1381,6 +1551,7 @@ public class TrackingService extends Service {
         updateNotification(LiveReadings.status);
         lastConnectedTimestamp = now;
         lastTickTimestamp = now; // cranking isn't engine-on time
+        if (rpm != null && rpm > 0) lastEngineTurning = now;
         trackKeyOnAndCrank(now, rpm, rpm != null && rpm > 0); // the key cycle's crank timing keeps counting
         onEngineEvents(engineWatch.update(now, rpm), now, rpm);
     }
@@ -1531,6 +1702,7 @@ public class TrackingService extends Service {
         isRunning = false;
         mainHandler.removeCallbacks(pollTask);
         unregisterReceiver(wakeReceiver);
+        if (motionSensor != null) sensors.cancelTriggerSensor(motionListener, motionSensor);
         AlarmManager alarms = getSystemService(AlarmManager.class);
         if (alarms != null) alarms.cancel(idleCheckIntent);
         gpsTracker.stop();

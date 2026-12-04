@@ -6,7 +6,7 @@ Research from 2026-10-11 on a 1999-2003 7.3L PCM (EEC-V, SAE J1850 PWM) reached 
 
 - **PIDs:** EOT 1310, IPR 1434 and ICP 1446 are solid; the app already reads them. MAP, BARO, EBP, FPW and MFDES have one independent source each, so they can ship as experimental readings. Nobody has published a FORScan PID-number table: FORScan shows names only.
 - **KOEO tests:** no public source gives the request bytes for the 7.3L injector buzz test, glow plug test or cylinder contribution test. The KOEO and KOER on-demand bytes that do exist come from a 1995 Mustang (gasoline) shop manual. On another Ford PCM, those same test IDs actuate relays, raise RPM and cut cylinders.
-- **Plan:** do not send `31 xx` to the truck until the bytes are captured from this truck while FORScan runs each test (procedure below).
+- **Plan:** do not send `31 xx` to the truck. Since 2026-11-13 (clean-room rule), the commanded tests stay out until their request bytes are found in a public source for this PCM; recording another tool's bytes is not allowed (see "Getting the missing bytes" below and `docs/PROVENANCE.md`).
 
 ## How replies look on this truck
 
@@ -133,7 +133,7 @@ code; they are blocked by missing, publishable evidence, and by the safety rules
   - No open trip or crank log
   - A typed confirmation
   - The test not reachable through the report dialog's "Run Again" button
-- **Silent failures.** There is no `7F` handling in `ELM327Adapter.parseReply`: NRCs, `NO DATA` and timeouts all become NaN. The ATSH replies are not checked for `OK`.
+- **Silent failures (fixed).** `ELM327Adapter.isRefusal` now tells a `7F` refusal from silence, and both `ATSH` replies are checked for `OK` (see `docs/PROVENANCE.md`, adapter commands).
 - **ICP and IPR are advertised without a probe.** They are added to the supported set whenever the bus is PWM (`TrackingService.probeFordOilTemp`).
 - **Link drops while parked.** A key-on, engine-off period longer than 120 s disconnects and resets the adapter (`parkedLongEnough` → `waitForKeyOn`). That would break a multi-step test.
 - **`tools/obd_probe.py` reported false results (fixed 2026-11-13: PCM header for every Mode 22 ask, refusals told apart from silence, log written line by line; the option that read another tool's PID export was removed):**

@@ -484,6 +484,20 @@
                     android:layout_marginTop="12dp"
                     android:text="Run Key-On Check (key ON, engine off)" />
 
+                <Button
+                    android:id="@+id/buttonPressureCheck"
+                    android:layout_width="match_parent"
+                    android:layout_height="wrap_content"
+                    android:layout_marginTop="8dp"
+                    android:text="Injection Pressure Check (engine running, in park)" />
+
+                <Button
+                    android:id="@+id/buttonSoundBalance"
+                    android:layout_width="match_parent"
+                    android:layout_height="wrap_content"
+                    android:layout_marginTop="8dp"
+                    android:text="Cylinder Balance by Sound (experimental, idling)" />
+
                 <TextView
                     android:id="@+id/textKoeoReports"
                     android:layout_width="match_parent"

@@ -44,6 +44,8 @@ public final class TruckProbe {
         public boolean active = false;
         /** Put the VIN in the report. Hidden by default. */
         public boolean includeVin = false;
+        /** Also sweep the rest of the PCM's 1000-1FFF space, looking for per-cylinder data. Takes longer. */
+        public boolean deepSweep = false;
         /** How long listen-only mode listens. */
         public long listenMs = 30_000L;
         // Request pacing; tests shorten it.
@@ -111,6 +113,45 @@ public final class TruckProbe {
     private static final int[][] SWEEP_RANGES = {
             {0x1100, 0x14FF}, {0x1600, 0x16FF}, {0x1900, 0x19FF}, {0x1E00, 0x1EFF},
     };
+
+    /**
+     * The deep sweep: the rest of 1000-1FFF. Opt-in, because silence costs SWEEP_MS a PID.
+     * Its purpose is to find per-cylinder readings (for example crank speed change as each
+     * cylinder fires), which would let AutoSentry check cylinder balance by reading alone.
+     */
+    static final int[][] DEEP_SWEEP_RANGES = {
+            {0x1000, 0x10FF}, {0x1500, 0x15FF}, {0x1700, 0x18FF}, {0x1A00, 0x1DFF}, {0x1F00, 0x1FFF},
+    };
+
+    /** Normal ranges, plus the deep ones when asked. */
+    static int[][] sweepRanges(boolean deep) {
+        if (!deep) return SWEEP_RANGES;
+        int[][] all = new int[SWEEP_RANGES.length + DEEP_SWEEP_RANGES.length][];
+        System.arraycopy(SWEEP_RANGES, 0, all, 0, SWEEP_RANGES.length);
+        System.arraycopy(DEEP_SWEEP_RANGES, 0, all, SWEEP_RANGES.length, DEEP_SWEEP_RANGES.length);
+        return all;
+    }
+
+    /**
+     * Runs of exactly 8 consecutive PIDs that all answered with the same length: a V8's
+     * per-cylinder readings would look like this. A hint for a person to check, not a finding.
+     * Each hit is {hex PID, data bytes}, in sweep order.
+     */
+    static List<String> possibleCylinderSets(List<String[]> hits) {
+        List<String> out = new ArrayList<>();
+        int i = 0;
+        while (i < hits.size()) {
+            int j = i + 1;
+            while (j < hits.size()
+                    && Integer.parseInt(hits.get(j)[0], 16) == Integer.parseInt(hits.get(j - 1)[0], 16) + 1
+                    && hits.get(j)[1].length() == hits.get(i)[1].length()) {
+                j++;
+            }
+            if (j - i == 8) out.add(hits.get(i)[0] + "-" + hits.get(j - 1)[0]);
+            i = j;
+        }
+        return out;
+    }
 
     private TruckProbe() {}
 
@@ -572,7 +613,7 @@ public final class TruckProbe {
         // The two sweeps are thousands of requests; the report has their results, so keep them out of the debug log.
         a.setTrace(null);
         try {
-            sweeps(a, r, f, progress, cancel, proto, pwm, pcmHeader, obdHeader);
+            sweeps(a, r, f, progress, cancel, proto, pwm, pcmHeader, obdHeader, options.deepSweep);
         } finally {
             a.setTrace(trace);
         }
@@ -627,7 +668,7 @@ public final class TruckProbe {
     }
 
     private static void sweeps(ELM327Adapter a, ScanReport r, Findings f, Progress progress, CancelCheck cancel,
-                               String proto, boolean pwm, String pcmHeader, String obdHeader) throws IOException {
+                               String proto, boolean pwm, String pcmHeader, String obdHeader, boolean deep) throws IOException {
         Map<String, String> modules = new LinkedHashMap<>();
         if (pwm) {
             r.section("moduleSweep", "FORD MODULE SWEEP (every J1850 address, Mode 22 read)");
@@ -666,9 +707,10 @@ public final class TruckProbe {
             r.note("Skipped: only runs on J1850 PWM or 11-bit CAN.");
             return;
         }
+        int[][] sweepRanges = sweepRanges(deep);
         int total = 0;
         StringBuilder ranges = new StringBuilder();
-        for (int[] range : SWEEP_RANGES) {
+        for (int[] range : sweepRanges) {
             total += range[1] - range[0] + 1;
             if (ranges.length() > 0) ranges.append(", ");
             ranges.append(String.format(Locale.US, "%04X-%04X", range[0], range[1]));
@@ -679,7 +721,7 @@ public final class TruckProbe {
         a.rawCommand("ATSH" + pcmHeader, AT_MS);
         try {
             sweep:
-            for (int[] range : SWEEP_RANGES) {
+            for (int[] range : sweepRanges) {
                 for (int pid = range[0]; pid <= range[1]; pid++) {
                     if (cancel.cancelled()) break sweep;
                     if (done % 16 == 0) progress.update("PCM sweep: " + done + " of " + total);
@@ -694,6 +736,9 @@ public final class TruckProbe {
         }
         r.line("Answered", hits.size() + " of " + done + " PIDs"
                 + (done < total ? " (sweep stopped at " + done + " of " + total + ")" : ""));
+        for (String set : possibleCylinderSets(hits)) {
+            r.line("Possible per-cylinder set", set + " (8 PIDs in a row with the same length; unconfirmed)");
+        }
         Map<String, String> known = appFordPids();
         for (String[] hit : hits) {
             String name = known.get(hit[0]);

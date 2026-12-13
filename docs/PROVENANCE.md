@@ -104,6 +104,22 @@ The Systems Scan's Mode 22 sweep and `tools/obd_probe.py --sweep` show which oth
 this truck's PCM answers. An answering PID with no public formula can still be added as
 "unverified" once we work the formula out on the truck ourselves.
 
+The sweep covers 1100-14FF, 1600-16FF, 1900-19FF and 1E00-1EFF. The opt-in **deep sweep**
+(Truck Systems screen checkbox, added 2026-12-12) adds 1000-10FF, 1500-15FF, 1700-18FF,
+1A00-1DFF and 1F00-1FFF. Same request form (`22 PP QQ` on `C4 10 F1`, SAE J2190 service $22,
+read-only, passes `ReadOnlyGuard`); nothing new is written. Its purpose is to find
+per-cylinder readings. The report flags any run of exactly 8 consecutive answering PIDs with
+the same reply length as a "possible per-cylinder set": a hint to check on the truck, not a
+finding.
+
+Two checks added 2026-12-12 send nothing new at all:
+- **Injection Pressure Check** reads RPM, ICP `1446` and IPR `1434` from the live poll while
+  the driver revs in park, and reads the pattern. Thresholds (IPR about 15-30% healthy, 40%+
+  with low pressure = stuck open, near 0% with high pressure = stuck closed) come from Full
+  Force Diesel's public "7.3L Powerstroke IPR Valve Testing Guide" (facts only).
+- **Cylinder Balance by Sound** (experimental) uses the phone microphone and live RPM. The
+  recording stays in memory and is discarded. No thresholds are validated yet.
+
 ## Captures from this truck
 
 None yet. Add a row per capture; a reading moves to "Confirmed" (in `PidCatalog.java`,

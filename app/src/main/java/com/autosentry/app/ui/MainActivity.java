@@ -144,6 +144,15 @@ public class MainActivity extends AppCompatActivity {
                 if (uri != null) writeBackup(uri);
             });
 
+    private final ActivityResultLauncher<String> micPermission =
+            registerForActivityResult(new ActivityResultContracts.RequestPermission(), granted -> {
+                if (granted) {
+                    showSoundBalance();
+                } else {
+                    Toast.makeText(this, "The sound check needs the microphone", Toast.LENGTH_LONG).show();
+                }
+            });
+
     /** Set by the service-alert notification so tapping it lands on the History tab. */
     public static final String EXTRA_OPEN_SERVICE_TAB = "open_service_tab";
 
@@ -245,6 +254,15 @@ public class MainActivity extends AppCompatActivity {
         buttonSetOdometer.setOnClickListener(v -> promptSetOdometer());
         buttonTestConnection.setOnClickListener(v -> withRequiredPermissions(this::showConnectionTest));
         buttonKoeoCheck.setOnClickListener(v -> withRequiredPermissions(this::showKoeoCheck));
+        findViewById(R.id.buttonPressureCheck).setOnClickListener(v -> withRequiredPermissions(this::showPressureCheck));
+        findViewById(R.id.buttonSoundBalance).setOnClickListener(v -> withRequiredPermissions(() -> {
+            if (ContextCompat.checkSelfPermission(this, android.Manifest.permission.RECORD_AUDIO)
+                    == android.content.pm.PackageManager.PERMISSION_GRANTED) {
+                showSoundBalance();
+            } else {
+                micPermission.launch(android.Manifest.permission.RECORD_AUDIO);
+            }
+        }));
         buttonSaveTrips.setOnClickListener(v -> saveTripsToTablet());
         findViewById(R.id.buttonBackup).setOnClickListener(v -> backUpEverything());
         findViewById(R.id.buttonRestore).setOnClickListener(v -> pickBackupFile.launch(new String[]{"application/zip", "application/octet-stream"}));
@@ -453,6 +471,198 @@ public class MainActivity extends AppCompatActivity {
         showServiceReport("Key-on engine-off check", TrackingService.ACTION_RUN_KOEO,
                 "Reading the truck… keep the key ON, engine off");
         lastDbRefresh = 0;
+    }
+
+    private static final long PRESSURE_SAMPLE_MS = 500L;
+    private static final int PRESSURE_SECONDS = 40;
+
+    /**
+     * Engine running, in park: samples RPM, ICP and IPR from the live readings while the
+     * driver revs slowly, then reads the pattern (engine.InjectionPressureCheck). Sends
+     * nothing new to the truck: ICP and IPR are added to the polled readings if missing.
+     */
+    private void showPressureCheck() {
+        if (!AppSettings.hasObdAdapterConfigured(this)) {
+            Toast.makeText(this, "Pair your OBD adapter first", Toast.LENGTH_SHORT).show();
+            pickObdAdapter();
+            return;
+        }
+        List<Integer> pids = new ArrayList<>(AppSettings.getDashboardPids(this));
+        boolean changed = false;
+        for (int id : new int[]{PidCatalog.RPM, PidCatalog.FORD_ICP, PidCatalog.FORD_IPR}) {
+            if (!pids.contains(id)) {
+                pids.add(id);
+                changed = true;
+            }
+        }
+        if (changed) AppSettings.setDashboardPids(this, pids);
+        if (!TrackingService.isRunning) {
+            AppSettings.setTrackingPaused(this, false);
+            startTrackingService();
+        }
+
+        TextView report = new TextView(this);
+        int pad = Math.round(20 * getResources().getDisplayMetrics().density);
+        report.setPadding(pad, pad / 2, pad, 0);
+        report.setTextSize(15);
+        report.setTextIsSelectable(true);
+        report.setText("Engine running, transmission in PARK, parking brake set.\n\n"
+                + "Tap Start, then over about 40 seconds rev slowly from idle up to about 2,000 RPM, "
+                + "hold a few seconds, and come back down slowly. Stay out from in front of the engine.");
+        ScrollView scroll = new ScrollView(this);
+        scroll.addView(report);
+
+        final List<com.autosentry.app.engine.InjectionPressureCheck.Sample> samples = new ArrayList<>();
+        final long[] startedAt = {0};
+        AlertDialog dialog = new AlertDialog.Builder(this)
+                .setTitle("Injection pressure check")
+                .setView(scroll)
+                .setNeutralButton("Start", null)
+                .setPositiveButton("Close", null)
+                .create();
+        Runnable sampler = new Runnable() {
+            @Override
+            public void run() {
+                double rpm = live(PidCatalog.RPM), icp = live(PidCatalog.FORD_ICP), ipr = live(PidCatalog.FORD_IPR);
+                samples.add(new com.autosentry.app.engine.InjectionPressureCheck.Sample(rpm, icp, ipr));
+                long left = PRESSURE_SECONDS - (System.currentTimeMillis() - startedAt[0]) / 1000;
+                if (left > 0) {
+                    report.setText(String.format(Locale.US,
+                            "Rev slowly… %d s left%n%nRPM %s   ICP %s psi   IPR %s%%",
+                            left, fmt0(rpm), fmt0(icp), fmt0(ipr)));
+                    uiHandler.postDelayed(this, PRESSURE_SAMPLE_MS);
+                } else {
+                    report.setText(com.autosentry.app.engine.InjectionPressureCheck.analyze(samples).report());
+                    dialog.getButton(AlertDialog.BUTTON_NEUTRAL).setText("Run Again");
+                    dialog.getButton(AlertDialog.BUTTON_NEUTRAL).setEnabled(true);
+                }
+            }
+        };
+        dialog.setOnShowListener(d -> dialog.getButton(AlertDialog.BUTTON_NEUTRAL).setOnClickListener(v -> {
+            samples.clear();
+            startedAt[0] = System.currentTimeMillis();
+            v.setEnabled(false);
+            uiHandler.removeCallbacks(sampler);
+            uiHandler.post(sampler);
+        }));
+        dialog.setOnDismissListener(d -> uiHandler.removeCallbacks(sampler));
+        dialog.show();
+    }
+
+    private static final int SOUND_RATE = 16000;
+    private static final int SOUND_SECONDS = 12;
+
+    /**
+     * Experimental: records 12 s of engine sound at a steady idle and checks how evenly the 8
+     * firings sound (engine.CylinderBalanceSound). Uses live RPM from the truck to find the
+     * engine cycle. The recording stays in memory and is thrown away after the check.
+     */
+    private void showSoundBalance() {
+        TextView report = new TextView(this);
+        int pad = Math.round(20 * getResources().getDisplayMetrics().density);
+        report.setPadding(pad, pad / 2, pad, 0);
+        report.setTextSize(15);
+        report.setTextIsSelectable(true);
+        report.setText("Experimental. Engine warm and idling, in PARK, adapter connected.\n\n"
+                + "Hold the phone about a foot from the engine, away from the fan and belts, and keep "
+                + "it still. Tap Record and stay quiet for 12 seconds. The recording isn't saved.");
+        ScrollView scroll = new ScrollView(this);
+        scroll.addView(report);
+        AlertDialog dialog = new AlertDialog.Builder(this)
+                .setTitle("Cylinder balance (sound)")
+                .setView(scroll)
+                .setNeutralButton("Record", null)
+                .setPositiveButton("Close", null)
+                .create();
+        final boolean[] stop = {false};
+        dialog.setOnShowListener(d -> dialog.getButton(AlertDialog.BUTTON_NEUTRAL).setOnClickListener(v -> {
+            v.setEnabled(false);
+            report.setText("Recording… keep the phone still");
+            stop[0] = false;
+            new Thread(() -> {
+                String text = recordAndCheck(stop);
+                uiHandler.post(() -> {
+                    report.setText(text);
+                    Button again = dialog.getButton(AlertDialog.BUTTON_NEUTRAL);
+                    if (again != null) {
+                        again.setText("Record Again");
+                        again.setEnabled(true);
+                    }
+                });
+            }, "sound-balance").start();
+        }));
+        dialog.setOnDismissListener(d -> stop[0] = true);
+        dialog.show();
+    }
+
+    @android.annotation.SuppressLint("MissingPermission") // checked before the dialog opens
+    private String recordAndCheck(boolean[] stop) {
+        int min = android.media.AudioRecord.getMinBufferSize(SOUND_RATE,
+                android.media.AudioFormat.CHANNEL_IN_MONO, android.media.AudioFormat.ENCODING_PCM_16BIT);
+        if (min <= 0) return "This phone can't record at 16 kHz.";
+        android.media.AudioRecord rec;
+        try {
+            rec = new android.media.AudioRecord(android.media.MediaRecorder.AudioSource.UNPROCESSED,
+                    SOUND_RATE, android.media.AudioFormat.CHANNEL_IN_MONO,
+                    android.media.AudioFormat.ENCODING_PCM_16BIT, Math.max(min, SOUND_RATE));
+            if (rec.getState() != android.media.AudioRecord.STATE_INITIALIZED) {
+                rec.release();
+                // Not every phone offers the unprocessed source; the plain mic still works.
+                rec = new android.media.AudioRecord(android.media.MediaRecorder.AudioSource.MIC,
+                        SOUND_RATE, android.media.AudioFormat.CHANNEL_IN_MONO,
+                        android.media.AudioFormat.ENCODING_PCM_16BIT, Math.max(min, SOUND_RATE));
+            }
+        } catch (RuntimeException e) {
+            return "Couldn't open the microphone: " + e.getMessage();
+        }
+        if (rec.getState() != android.media.AudioRecord.STATE_INITIALIZED) {
+            rec.release();
+            return "Couldn't open the microphone.";
+        }
+        short[] pcm = new short[SOUND_RATE * SOUND_SECONDS];
+        List<Double> rpms = new ArrayList<>();
+        int got = 0;
+        try {
+            rec.startRecording();
+            while (got < pcm.length && !stop[0]) {
+                int n = rec.read(pcm, got, Math.min(SOUND_RATE / 4, pcm.length - got));
+                if (n <= 0) break;
+                got += n;
+                double rpm = live(PidCatalog.RPM);
+                if (!Double.isNaN(rpm)) rpms.add(rpm);
+            }
+        } finally {
+            try {
+                rec.stop();
+            } catch (RuntimeException ignored) {
+                // already stopped
+            }
+            rec.release();
+        }
+        if (stop[0]) return "Stopped.";
+        if (got < pcm.length) return "The recording stopped early. Try again.";
+        if (rpms.size() < 10) {
+            return "No engine speed from the truck. Connect the adapter (Dashboard should show RPM), then record again.";
+        }
+        Collections.sort(rpms);
+        double low = rpms.get(rpms.size() / 10), high = rpms.get(rpms.size() * 9 / 10);
+        double median = rpms.get(rpms.size() / 2);
+        if (high - low > median * 0.06) {
+            return String.format(Locale.US, "Idle wasn't steady (%.0f-%.0f RPM). Let it settle and record again.", low, high);
+        }
+        return com.autosentry.app.engine.CylinderBalanceSound.analyze(pcm, SOUND_RATE, median).report();
+    }
+
+    /** The latest live value, or NaN when the reading isn't answering right now. */
+    private static double live(int pid) {
+        PollPlan.State state = LiveReadings.states.get(pid);
+        if (state != null && state.unavailable()) return Double.NaN;
+        Double v = LiveReadings.values.get(pid);
+        return v == null ? Double.NaN : v;
+    }
+
+    private static String fmt0(double v) {
+        return Double.isNaN(v) ? "—" : String.format(Locale.US, "%.0f", v);
     }
 
     /** Runs {@code action} in the service and shows its LiveReadings.testReport as it fills in. */

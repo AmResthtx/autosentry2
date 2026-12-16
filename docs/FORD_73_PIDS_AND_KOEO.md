@@ -45,6 +45,7 @@ EOT has one contrary data point. The Carplay author says FORScan showed 36 °C w
 | 1410 | Fuel pulse width | ms = raw * 0.008 | A x0.004 claim also exists; compare against FORScan FUELPW |
 | 1412 | Mass fuel desired | mg/stroke = raw / 16 | Compare against FORScan MFDES |
 | 11BD | Trans fluid temp (1994.5-97 E4OD fit) | °F = raw * -0.0036 + 212.98 | Only if the PCM answers; cold soak should read ambient. Fitted on a 1996 truck, so it may not hold for the 4R100 |
+| 1172 | Battery voltage (VPWR) | V = A / 16 (first data byte) | Added 2026-12-16 from two public ford-trucks.com Torque posts (one on a 2001 7.3L) plus the 1995 manual's name. With key on, it should be within a few tenths of a meter at the batteries. If it reads exactly 0 or never answers, the app falls back to ATRV |
 
 The 0.03625 factor equals 0.25 kPa per count. It is used for MAP, BARO and EBP in shulltronics' code, which is one author.
 
@@ -58,7 +59,7 @@ The 0.03625 factor equals 0.25 kPa per count. It is used for MAP, BARO and EBP i
 | 1E1C TFT | Returns NRC 12 on a 2001 |
 | 1100, 1102, 1103, 1105, 1107, 1128, 0010-001A | Zero payloads or CRC artifacts in the capture |
 
-Searched for but not found with a PID number: ICP desired, EBP desired, IAT, accelerator pedal, TPS, VPWR, VREF, CMP/CKP, gear, TCC slip, and EPC. The 1995 Mustang manual numbers (for example VPWR 1172 and IAT 1123) are for a different PCM, and several nearby 11xx PIDs returned NRC 12 on the 2001.
+Searched for but not found with a PID number: ICP desired, EBP desired, IAT, accelerator pedal, TPS, VREF, CMP/CKP, gear, TCC slip, and EPC. The 1995 Mustang manual numbers (for example IAT 1123) are for a different PCM, and several nearby 11xx PIDs returned NRC 12 on the 2001. VPWR 1172 is the exception: it was later found in a public post by a 2001 7.3L owner (see the experimental table).
 
 ## KOEO and commanded tests
 

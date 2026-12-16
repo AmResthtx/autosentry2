@@ -25,6 +25,11 @@ public final class LiveReadings {
      * offered by this truck). Empty while the truck isn't connected.
      */
     public static final Map<Integer, PollPlan.State> states = new ConcurrentHashMap<>();
+    /**
+     * Where the battery tile's last value came from when the truck doesn't offer 01 42
+     * (BatteryVolts.Source label); null until the service has read it.
+     */
+    public static volatile String batteryVoltsSource = null;
     /** The last few minutes of every reading, for the graphs. */
     public static final ReadingHistory history = new ReadingHistory();
 
@@ -44,6 +49,7 @@ public final class LiveReadings {
     public static void clearValues() {
         values.clear();
         states.clear();
+        batteryVoltsSource = null;
         engineRunning = false;
     }
 }

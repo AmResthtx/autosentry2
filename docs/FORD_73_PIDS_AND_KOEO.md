@@ -45,7 +45,10 @@ EOT has one contrary data point. The Carplay author says FORScan showed 36 °C w
 | 1410 | Fuel pulse width | ms = raw * 0.008 | A x0.004 claim also exists; compare against FORScan FUELPW |
 | 1412 | Mass fuel desired | mg/stroke = raw / 16 | Compare against FORScan MFDES |
 | 11BD | Trans fluid temp (1994.5-97 E4OD fit) | °F = raw * -0.0036 + 212.98 | Only if the PCM answers; cold soak should read ambient. Fitted on a 1996 truck, so it may not hold for the 4R100 |
+| 16E0 | Intake air temp (IAT/MAT) | °F = A * 9/5 - 38 (1 byte) | Added 2026-12-16 from one public Torque post (Pikachu, 2014). Asked only when the truck doesn't offer Mode 01 0F. Cold soak, key on: should read close to the outside temperature |
 | 1172 | Battery voltage (VPWR) | V = A / 16 (first data byte) | Added 2026-12-16 from two public ford-trucks.com Torque posts (one on a 2001 7.3L) plus the 1995 manual's name. With key on, it should be within a few tenths of a meter at the batteries. If it reads exactly 0 or never answers, the app falls back to ATRV |
+
+When the truck doesn't offer the standard reading, the app asks the PCM instead: Mode 01 0B → 1440, 01 33 → 1442, 01 0F → 16E0, 01 5C → 1310, 01 42 → 1172. Readings with no public Ford PID are listed in PROVENANCE.md under "Asked for, but not available".
 
 The 0.03625 factor equals 0.25 kPa per count. It is used for MAP, BARO and EBP in shulltronics' code, which is one author.
 

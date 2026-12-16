@@ -1275,6 +1275,8 @@ public class TrackingService extends Service {
                 ford.add(id);
             } else if (def.fordCode == null && supportedPids.contains(id)) {
                 standard.add(id);
+            } else if (def.pcmFallbackCode != null && pwmBus) {
+                ford.add(id); // not offered as standard: asked of the PCM in Ford's terms, below
             } else if (id == MODULE_VOLTS_PID) {
                 adapterVolts = true; // the truck doesn't offer it; the adapter measures it below
             } else if (id != PidCatalog.ENGINE_OIL_TEMP || !pwmBus) { // oil temp on a PWM truck: Ford's PID, below
@@ -1314,12 +1316,13 @@ public class TrackingService extends Service {
         int[][] raw = new int[fordCount][];
         if (fordCount > 0) {
             String[] codes = new String[fordCount];
-            for (int i = 0; i < fordDue.size(); i++) codes[i] = PidCatalog.get(fordDue.get(i)).fordCode;
+            for (int i = 0; i < fordDue.size(); i++) codes[i] = pcmCode(PidCatalog.get(fordDue.get(i)));
             if (askPcmVolts) codes[fordCount - 1] = BatteryVolts.FORD_CODE;
             raw = realAdapter.readFordRaw(codes);
             for (int i = 0; i < fordDue.size(); i++) {
                 PidCatalog.Pid def = PidCatalog.get(fordDue.get(i));
-                noteReading(def, def.decode(raw[i]), now, realAdapter.fordRefused(codes[i]));
+                double value = def.fordCode != null ? def.decode(raw[i]) : def.decodePcmFallback(raw[i]);
+                noteReading(def, value, now, realAdapter.fordRefused(codes[i]));
             }
         }
         if (voltsDue) {
@@ -1440,6 +1443,16 @@ public class TrackingService extends Service {
      * outcome for the poll plan. The first time a reading is given up on, the truck's raw
      * reply goes in the debug log, which is what's needed to fix a wrong request.
      */
+    /**
+     * The Ford PID this reading is asked as on this truck: its own Ford code, or its PCM
+     * fallback when the truck doesn't offer the standard one; null for a plain Mode 01 read.
+     */
+    private String pcmCode(PidCatalog.Pid def) {
+        if (def.fordCode != null) return def.fordCode;
+        if (pwmBus && def.pcmFallbackCode != null && !supportedPids.contains(def.id)) return def.pcmFallbackCode;
+        return null;
+    }
+
     private void noteReading(PidCatalog.Pid def, double value, long now, boolean refused) {
         PollPlan.State before = pollPlan.state(def.id);
         putOrRemove(def.id, value);
@@ -1453,8 +1466,9 @@ public class TrackingService extends Service {
         PollPlan.State after = pollPlan.state(def.id);
         LiveReadings.states.put(def.id, after);
         if (after != before && after.unavailable()) {
-            String request = def.fordCode != null ? "22" + def.fordCode : String.format(Locale.US, "01%02X", def.id);
-            AppLog.i(this, TAG, def.name + " (" + def.request() + "): " + after.label + ". The truck's reply: "
+            String code = pcmCode(def);
+            String request = code != null ? "22" + code : String.format(Locale.US, "01%02X", def.id);
+            AppLog.i(this, TAG, def.name + " (" + (code != null ? "22 " + code + " to the PCM" : def.request()) + "): " + after.label + ". The truck's reply: "
                     + realAdapter.lastReplyTo(request) + ". Asked again every "
                     + (after == PollPlan.State.REFUSED ? "5 minutes" : "30 seconds") + ".");
         } else if (after == PollPlan.State.LIVE && before.unavailable()) {

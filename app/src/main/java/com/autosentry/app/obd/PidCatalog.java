@@ -96,6 +96,13 @@ public final class PidCatalog {
         public String formula = "";
         /** How often to ask, in ms; 0 means on every pass. */
         public long pollMs = 0;
+        /**
+         * For a standard reading: the Ford Mode 22 PID asked of the PCM instead when the truck
+         * doesn't offer the standard one (J1850 PWM only); null when no public source gives one.
+         */
+        public String pcmFallbackCode;
+        private int pcmFallbackBytes;
+        private Decoder pcmFallbackDecoder;
 
         Pid(int id, String name, String unit, int byteCount, String format, boolean computed, Decoder decoder) {
             this.id = id;
@@ -111,6 +118,12 @@ public final class PidCatalog {
         public double decode(int[] data) {
             if (computed || decoder == null || data == null || data.length < byteCount) return Double.NaN;
             return decoder.decode(data);
+        }
+
+        /** The PCM's answer to {@link #pcmFallbackCode}, in this reading's unit; NaN when there was none. */
+        public double decodePcmFallback(int[] data) {
+            if (pcmFallbackDecoder == null || data == null || data.length < pcmFallbackBytes) return Double.NaN;
+            return pcmFallbackDecoder.decode(data);
         }
 
         public String formatValue(double value) {
@@ -144,6 +157,18 @@ public final class PidCatalog {
 
         Pid slow() {
             pollMs = SLOW_MS;
+            return this;
+        }
+
+        /** Adds the Ford PID asked of the PCM when the truck doesn't offer this standard one. */
+        Pid pcmFallback(String code, int bytes, String formulaText, String fallbackSource, Decoder d) {
+            pcmFallbackCode = code;
+            pcmFallbackBytes = bytes;
+            pcmFallbackDecoder = d;
+            formula = (formula.isEmpty() ? "" : formula + ". ") + "If the truck doesn't offer "
+                    + String.format(java.util.Locale.US, "01 %02X", id) + ": Ford 22 " + code.substring(0, 2)
+                    + " " + code.substring(2) + " to the PCM, " + formulaText + " (unverified)";
+            source = source + "; Ford fallback: " + fallbackSource;
             return this;
         }
 
@@ -264,6 +289,17 @@ public final class PidCatalog {
         ford(FORD_TFT, "11BD", 2, "Trans Fluid Temp (unverified)", "°F", "%.0f", b -> word(b) * -0.0036 + 212.98).range(0, 300)
                 .formula("(A*256+B) x -0.0036 + 212.98 °F, fitted on a 1996 E4OD; may not hold for the 4R100")
                 .from(Trust.UNVERIFIED, "github.com/shulltronics/OBD-trucker, fitted curve").slow();
+
+        // Standard readings the 7.3L PCM doesn't offer, asked of it in Ford's terms instead.
+        // Each code and formula comes from a public post (docs/PROVENANCE.md); none is
+        // confirmed on this truck yet, so the tile says where its number came from.
+        String tugly = "ford-trucks.com thread 1418783 (Tugly, 2016, 7.3L PID list)";
+        ALL.get(0x0B).pcmFallback("1440", 2, "(A*256+B) x 0.03625 psi absolute", tugly + "; " + oneSource,
+                b -> word(b) * 0.03625);
+        ALL.get(0x33).pcmFallback("1442", 2, "(A*256+B) x 0.03625 psi absolute", tugly + "; " + oneSource,
+                b -> word(b) * 0.03625);
+        ALL.get(0x0F).pcmFallback("16E0", 1, "A x 9/5 - 38 °F",
+                "ford-trucks.com thread 1322163 page 5 (Pikachu, 2014-11-15, 7.3L IAT/MAT)", b -> b[0] * 9.0 / 5.0 - 38.0);
 
         // The 7.3L answers Ford's oil-temp PID, not the standard one; TrackingService picks.
         ALL.get(ENGINE_OIL_TEMP).formula("Standard: A - 40 °C. On the 7.3L: Ford 22 1310, (A*256+B)/100 - 40 °C")

@@ -41,6 +41,38 @@ public class DashboardTilesLayoutTest {
         checkAllTilesShow(12, 3, 700, 900);
     }
 
+    @Test
+    public void afterFittingEveryGaugeIsInsideTheScreen() {
+        Context context = ApplicationProvider.getApplicationContext();
+        int width = 1500, height = 550;
+        GridLayout grid = new GridLayout(context);
+        grid.setColumnCount(5);
+        View[] tiles = new View[7];
+        for (int i = 0; i < tiles.length; i++) {
+            GaugeTileView tile = new GaugeTileView(context);
+            tile.configure("Reading " + i, "", null, i + 1);
+            grid.addView(tile, MainActivity.tileParams(6));
+            tiles[i] = tile;
+        }
+        measure(grid, width);
+        assertTrue("7 gauges at 5 per row should overflow 550 px first, grid " + grid.getHeight(),
+                grid.getHeight() > height);
+
+        // What the dashboard does after each layout: re-flow the same grid with more per row.
+        grid.setColumnCount(TileFit.columnsToFit(tiles.length, 5, width, height));
+        measure(grid, width);
+        for (int i = 0; i < tiles.length; i++) {
+            assertTrue("gauge " + (i + 1) + " ends at " + tiles[i].getBottom() + " px, past " + height,
+                    tiles[i].getBottom() <= height && tiles[i].getHeight() > 0);
+        }
+    }
+
+    private static void measure(View grid, int width) {
+        grid.measure(View.MeasureSpec.makeMeasureSpec(width, View.MeasureSpec.EXACTLY),
+                View.MeasureSpec.makeMeasureSpec(0, View.MeasureSpec.UNSPECIFIED));
+        grid.layout(0, 0, width, grid.getMeasuredHeight());
+    }
+
     private static void checkAllTilesShow(int count, int columns, int width, int height) {
         Context context = ApplicationProvider.getApplicationContext();
         ScrollView page = new ScrollView(context);

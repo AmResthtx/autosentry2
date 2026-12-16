@@ -59,6 +59,14 @@
             android:textColor="@color/textPrimary"
             android:buttonTint="@color/colorPrimary" />
 
+        <CheckBox
+            android:id="@+id/checkDeepSweep"
+            android:layout_width="match_parent"
+            android:layout_height="wrap_content"
+            android:text="Deep sweep: also look for per-cylinder data (reads only; can take up to an hour)"
+            android:textColor="@color/textPrimary"
+            android:buttonTint="@color/colorPrimary" />
+
         <LinearLayout
             android:layout_width="match_parent"
             android:layout_height="wrap_content"

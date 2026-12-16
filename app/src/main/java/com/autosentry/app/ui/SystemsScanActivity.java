@@ -36,7 +36,7 @@ public class SystemsScanActivity extends AppCompatActivity {
 
     private TextView textStatus, textReport;
     private Button buttonRun;
-    private CheckBox checkActive, checkIncludeVin;
+    private CheckBox checkActive, checkIncludeVin, checkDeepSweep;
     private String shownReport = null;
 
     @Override
@@ -53,6 +53,8 @@ public class SystemsScanActivity extends AppCompatActivity {
         checkIncludeVin = findViewById(R.id.checkIncludeVin);
         checkActive.setChecked(SystemsScan.active);
         checkIncludeVin.setChecked(SystemsScan.includeVin);
+        checkDeepSweep = findViewById(R.id.checkDeepSweep);
+        checkDeepSweep.setChecked(SystemsScan.deepSweep);
 
         buttonRun.setOnClickListener(v -> {
             if (SystemsScan.busy) {
@@ -65,6 +67,7 @@ public class SystemsScanActivity extends AppCompatActivity {
             }
             SystemsScan.active = checkActive.isChecked();
             SystemsScan.includeVin = checkIncludeVin.isChecked();
+            SystemsScan.deepSweep = checkDeepSweep.isChecked();
             SystemsScan.request();
             if (!TrackingService.isRunning) {
                 try {

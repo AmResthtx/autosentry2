@@ -18,6 +18,8 @@ public final class SystemsScan {
     public static volatile boolean active = false;
     /** Show the VIN in the report; hidden by default. */
     public static volatile boolean includeVin = false;
+    /** Sweep the rest of the PCM's 1000-1FFF space too, looking for per-cylinder data. */
+    public static volatile boolean deepSweep = false;
 
     private static final AtomicBoolean requested = new AtomicBoolean(false);
 

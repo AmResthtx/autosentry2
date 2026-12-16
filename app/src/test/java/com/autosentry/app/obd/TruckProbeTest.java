@@ -321,4 +321,21 @@ public class TruckProbeTest {
         adapter.readPid(0x0C);
         assertTrue("got " + guard.lastResponseMs(), guard.lastResponseMs() < 250);
     }
+
+    @Test
+    public void deepSweepAddsRangesOnlyWhenAsked() {
+        assertEquals(4, TruckProbe.sweepRanges(false).length);
+        assertEquals(4 + TruckProbe.DEEP_SWEEP_RANGES.length, TruckProbe.sweepRanges(true).length);
+    }
+
+    @Test
+    public void findsRunsOfExactlyEightSameLengthPids() {
+        java.util.List<String[]> hits = new java.util.ArrayList<>();
+        for (int pid = 0x1A10; pid <= 0x1A17; pid++) hits.add(new String[]{String.format("%04X", pid), "00 1F"});
+        hits.add(new String[]{"1A20", "05"});
+        for (int pid = 0x1B00; pid <= 0x1B03; pid++) hits.add(new String[]{String.format("%04X", pid), "01 02"});
+        java.util.List<String> sets = TruckProbe.possibleCylinderSets(hits);
+        assertEquals(1, sets.size());
+        assertEquals("1A10-1A17", sets.get(0));
+    }
 }

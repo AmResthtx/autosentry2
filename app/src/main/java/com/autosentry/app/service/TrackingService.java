@@ -1010,6 +1010,7 @@ public class TrackingService extends Service {
             TruckProbe.Options options = new TruckProbe.Options();
             options.active = SystemsScan.active;
             options.includeVin = SystemsScan.includeVin;
+            options.deepSweep = SystemsScan.deepSweep;
             TruckProbe.Result result = TruckProbe.run(realAdapter, phone, options,
                     step -> SystemsScan.progress = step, () -> SystemsScan.cancel || stopped);
             SystemsScan.lastReport = result.report;

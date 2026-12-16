@@ -61,4 +61,51 @@ public class PidCatalogTest {
         assertEquals(10.0, PidCatalog.get(PidCatalog.FORD_MFDES).decode(new int[]{0x00, 0xA0}), 1e-9);
         assertTrue(Double.isNaN(map.decode(null)));
     }
+
+    @Test
+    public void standardReadingsThe73DoesntOfferAskThePcmInFordTerms() {
+        PidCatalog.Pid map = PidCatalog.get(0x0B);
+        assertEquals("1440", map.pcmFallbackCode);
+        assertEquals(14.5, map.decodePcmFallback(new int[]{0x01, 0x90}), 0.01); // 400 counts
+        assertEquals("1442", PidCatalog.get(0x33).pcmFallbackCode);
+        assertEquals(14.5, PidCatalog.get(0x33).decodePcmFallback(new int[]{0x01, 0x90}), 0.01);
+
+        PidCatalog.Pid iat = PidCatalog.get(0x0F);
+        assertEquals("16E0", iat.pcmFallbackCode);
+        assertEquals(70.0, iat.decodePcmFallback(new int[]{60}), 1e-9); // 60 x 9/5 - 38
+        assertEquals(-38.0, iat.decodePcmFallback(new int[]{0}), 1e-9);
+    }
+
+    @Test
+    public void aPcmFallbackStaysAStandardReadingAndSaysWhereItComesFrom() {
+        PidCatalog.Pid iat = PidCatalog.get(0x0F);
+        assertTrue(!iat.isEnhanced());
+        assertEquals("01 0F", iat.request());
+        assertTrue(iat.formula, iat.formula.contains("22 16 E0") && iat.formula.contains("unverified"));
+        assertTrue(iat.source, iat.source.contains("1322163"));
+        // The standard answer still decodes the standard way.
+        assertEquals(cToF(20), iat.decode(new int[]{60}), 1e-9);
+    }
+
+    @Test
+    public void aMissingOrShortPcmAnswerIsNoReading() {
+        assertTrue(Double.isNaN(PidCatalog.get(0x0B).decodePcmFallback(null)));
+        assertTrue(Double.isNaN(PidCatalog.get(0x0B).decodePcmFallback(new int[]{0x01})));
+        assertTrue(Double.isNaN(PidCatalog.get(0x0F).decodePcmFallback(new int[0])));
+        assertTrue(Double.isNaN(PidCatalog.get(0x05).decodePcmFallback(new int[]{60})));
+    }
+
+    @Test
+    public void onlyReadingsWithAPublishedFordCodeGetAFallback() {
+        java.util.Set<Integer> withFallback = new java.util.TreeSet<>();
+        for (PidCatalog.Pid pid : PidCatalog.all()) {
+            if (pid.pcmFallbackCode != null) withFallback.add(pid.id);
+        }
+        // Coolant (22 1139) stays out: the 7.3L PCM has no real coolant sensor (docs/FORD_73_PIDS_AND_KOEO.md).
+        assertEquals(new java.util.TreeSet<>(java.util.Arrays.asList(0x0B, 0x0F, 0x33)), withFallback);
+    }
+
+    private static double cToF(double c) {
+        return c * 9.0 / 5.0 + 32.0;
+    }
 }

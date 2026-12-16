@@ -43,6 +43,7 @@ import com.autosentry.app.fuel.MpgCalculator;
 import com.autosentry.app.gps.GpsTracker;
 import com.autosentry.app.maintenance.ServiceAlertPolicy;
 import com.autosentry.app.notifications.NotificationUtils;
+import com.autosentry.app.obd.BatteryVolts;
 import com.autosentry.app.obd.DTCReader;
 import com.autosentry.app.obd.DiagnosticCodes;
 import com.autosentry.app.obd.ELM327Adapter;
@@ -139,7 +140,8 @@ public class TrackingService extends Service {
     // Oil temp moves slowly; reading it less often keeps the header switches off every poll.
     private static final long OIL_READ_INTERVAL_MS = 2_000L;
     // Standard battery/module voltage (01 42). The 7.3L's PCM doesn't offer it, so the tile
-    // falls back to the adapter's own reading of the same battery at the OBD port (ATRV).
+    // asks the PCM for Ford's VPWR (22 1172) and falls back to the adapter's own reading of
+    // the same battery at the OBD port (ATRV) when the PCM doesn't answer.
     private static final int MODULE_VOLTS_PID = 0x42;
     private static final long VOLTS_READ_INTERVAL_MS = 1_000L;
     // Voltage watch: one ATRV a second, and a check that outside power is still there.
@@ -189,6 +191,7 @@ public class TrackingService extends Service {
     private volatile boolean probeSoon = false;
     // Which readings to ask for on each pass; engine and road speed are never dropped.
     private final PollPlan pollPlan = new PollPlan(PidCatalog.RPM, PidCatalog.SPEED);
+    private final BatteryVolts batteryVolts = new BatteryVolts();
     // Manifold pressure with the engine stopped this key cycle: outside air pressure, for boost.
     private double engineOffMapPsi = Double.NaN;
     private com.autosentry.app.obd.LiveRecorder recorder;
@@ -699,6 +702,7 @@ public class TrackingService extends Service {
         }
         supportedPids = found;
         pollPlan.reset();
+        batteryVolts.reset();
         engineOffMapPsi = Double.NaN;
         lastConnectedTimestamp = System.currentTimeMillis();
         mainHandler.post(this::startGps);
@@ -1271,6 +1275,8 @@ public class TrackingService extends Service {
                 ford.add(id);
             } else if (def.fordCode == null && supportedPids.contains(id)) {
                 standard.add(id);
+            } else if (def.pcmFallbackCode != null && pwmBus) {
+                ford.add(id); // not offered as standard: asked of the PCM in Ford's terms, below
             } else if (id == MODULE_VOLTS_PID) {
                 adapterVolts = true; // the truck doesn't offer it; the adapter measures it below
             } else if (id != PidCatalog.ENGINE_OIL_TEMP || !pwmBus) { // oil temp on a PWM truck: Ford's PID, below
@@ -1282,12 +1288,6 @@ public class TrackingService extends Service {
             PidCatalog.Pid def = PidCatalog.get(id);
             double value = def.decode(realAdapter.readPid(id));
             noteReading(def, value, now, false);
-        }
-        if (adapterVolts && now - lastVoltsRead >= VOLTS_READ_INTERVAL_MS) {
-            lastVoltsRead = now;
-            double volts = realAdapter.readVolts();
-            putOrRemove(MODULE_VOLTS_PID, volts > 0 ? volts : Double.NaN);
-            LiveReadings.states.put(MODULE_VOLTS_PID, volts > 0 ? PollPlan.State.LIVE : PollPlan.State.NO_ANSWER);
         }
         if (!fordOilTemp && pwmBus && !supportedPids.contains(PidCatalog.ENGINE_OIL_TEMP)
                 && now - lastOilProbe >= OIL_PROBE_RETRY_MS) {
@@ -1307,16 +1307,39 @@ public class TrackingService extends Service {
             }
         }
 
-        // Every Ford reading that is due shares one switch to the PCM's address and back.
+        // Every Ford reading that is due shares one switch to the PCM's address and back,
+        // and so does the PCM's battery voltage (VPWR) when the battery tile is due.
         List<Integer> fordDue = pollPlan.due(ford, now);
-        if (!fordDue.isEmpty()) {
-            String[] codes = new String[fordDue.size()];
-            for (int i = 0; i < codes.length; i++) codes[i] = PidCatalog.get(fordDue.get(i)).fordCode;
-            int[][] raw = realAdapter.readFordRaw(codes);
-            for (int i = 0; i < codes.length; i++) {
+        boolean voltsDue = adapterVolts && now - lastVoltsRead >= VOLTS_READ_INTERVAL_MS;
+        boolean askPcmVolts = voltsDue && batteryVolts.askPcm(pwmBus, now);
+        int fordCount = fordDue.size() + (askPcmVolts ? 1 : 0);
+        int[][] raw = new int[fordCount][];
+        if (fordCount > 0) {
+            String[] codes = new String[fordCount];
+            for (int i = 0; i < fordDue.size(); i++) codes[i] = pcmCode(PidCatalog.get(fordDue.get(i)));
+            if (askPcmVolts) codes[fordCount - 1] = BatteryVolts.FORD_CODE;
+            raw = realAdapter.readFordRaw(codes);
+            for (int i = 0; i < fordDue.size(); i++) {
                 PidCatalog.Pid def = PidCatalog.get(fordDue.get(i));
-                noteReading(def, def.decode(raw[i]), now, realAdapter.fordRefused(codes[i]));
+                double value = def.fordCode != null ? def.decode(raw[i]) : def.decodePcmFallback(raw[i]);
+                noteReading(def, value, now, realAdapter.fordRefused(codes[i]));
             }
+        }
+        if (voltsDue) {
+            lastVoltsRead = now;
+            double pcmVolts = askPcmVolts ? BatteryVolts.decodePcm(raw[fordCount - 1]) : Double.NaN;
+            if (askPcmVolts && batteryVolts.pcmResult(pcmVolts, now)) {
+                AppLog.i(this, TAG, batteryVolts.pcmAnswers()
+                        ? String.format(Locale.US, "Battery voltage from the PCM (22 1172): %.2f V", pcmVolts)
+                        : "PCM stopped answering battery voltage (22 1172), reply '"
+                                + realAdapter.lastReplyTo("22" + BatteryVolts.FORD_CODE)
+                                + "'; using the adapter's reading (ATRV), asking the PCM again in 30 s");
+            }
+            double volts = batteryVolts.pick(pcmVolts, realAdapter::readVolts);
+            putOrRemove(MODULE_VOLTS_PID, volts);
+            LiveReadings.batteryVoltsSource = batteryVolts.source().label;
+            LiveReadings.states.put(MODULE_VOLTS_PID,
+                    Double.isNaN(volts) ? PollPlan.State.NO_ANSWER : PollPlan.State.LIVE);
         }
         updateBoost(want);
         recordAndRemember(now, LiveReadings.values);
@@ -1420,6 +1443,16 @@ public class TrackingService extends Service {
      * outcome for the poll plan. The first time a reading is given up on, the truck's raw
      * reply goes in the debug log, which is what's needed to fix a wrong request.
      */
+    /**
+     * The Ford PID this reading is asked as on this truck: its own Ford code, or its PCM
+     * fallback when the truck doesn't offer the standard one; null for a plain Mode 01 read.
+     */
+    private String pcmCode(PidCatalog.Pid def) {
+        if (def.fordCode != null) return def.fordCode;
+        if (pwmBus && def.pcmFallbackCode != null && !supportedPids.contains(def.id)) return def.pcmFallbackCode;
+        return null;
+    }
+
     private void noteReading(PidCatalog.Pid def, double value, long now, boolean refused) {
         PollPlan.State before = pollPlan.state(def.id);
         putOrRemove(def.id, value);
@@ -1433,8 +1466,9 @@ public class TrackingService extends Service {
         PollPlan.State after = pollPlan.state(def.id);
         LiveReadings.states.put(def.id, after);
         if (after != before && after.unavailable()) {
-            String request = def.fordCode != null ? "22" + def.fordCode : String.format(Locale.US, "01%02X", def.id);
-            AppLog.i(this, TAG, def.name + " (" + def.request() + "): " + after.label + ". The truck's reply: "
+            String code = pcmCode(def);
+            String request = code != null ? "22" + code : String.format(Locale.US, "01%02X", def.id);
+            AppLog.i(this, TAG, def.name + " (" + (code != null ? "22 " + code + " to the PCM" : def.request()) + "): " + after.label + ". The truck's reply: "
                     + realAdapter.lastReplyTo(request) + ". Asked again every "
                     + (after == PollPlan.State.REFUSED ? "5 minutes" : "30 seconds") + ".");
         } else if (after == PollPlan.State.LIVE && before.unavailable()) {

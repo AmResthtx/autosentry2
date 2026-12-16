@@ -176,6 +176,11 @@ public class MainActivity extends AppCompatActivity {
         toolbarActions = findViewById(R.id.toolbarActions);
         tabViews = new View[]{findViewById(R.id.scrollDashboard), findViewById(R.id.scrollDiagnostics),
                 findViewById(R.id.scrollService), findViewById(R.id.scrollDeals), findViewById(R.id.scrollAccount)};
+        // Every picked gauge stays on screen: when the rows would run past the bottom, the
+        // gauges get smaller (more per row) instead of hiding below the edge.
+        View.OnLayoutChangeListener refit = (v, l, t, r, b, ol, ot, or, ob) -> gridTiles.post(this::fitTiles);
+        tabViews[TAB_DASHBOARD].addOnLayoutChangeListener(refit);
+        gridTiles.addOnLayoutChangeListener(refit);
         tabButtons = new View[]{findViewById(R.id.buttonTabDashboard), findViewById(R.id.buttonTabDiagnostics),
                 findViewById(R.id.buttonTabService), findViewById(R.id.buttonTabDeals), findViewById(R.id.buttonTabAccount)};
         textAdapterStatus = findViewById(R.id.textAdapterStatus);
@@ -1054,7 +1059,10 @@ public class MainActivity extends AppCompatActivity {
         if (def.computed) return null;
         PollPlan.State state = LiveReadings.states.get(def.id);
         if (state != null) return state.unavailable() ? state.label : null;
-        if (!supported.isEmpty() && !supported.contains(def.id)) return PollPlan.State.NOT_OFFERED.label;
+        // A reading with a Ford fallback is still asked of the PCM, so it isn't written off yet.
+        if (!supported.isEmpty() && !supported.contains(def.id) && def.pcmFallbackCode == null) {
+            return PollPlan.State.NOT_OFFERED.label;
+        }
         return null;
     }
 
@@ -1069,8 +1077,13 @@ public class MainActivity extends AppCompatActivity {
                 : why != null ? "unavailable, " + why : "no reading yet").append("\n\n");
         sb.append(def.computed ? "Calculated" : "Measured by the truck").append(". ").append(def.trust.explanation).append(".\n\n");
         if (def.id == 0x42 && !supported.isEmpty() && !supported.contains(0x42)) {
-            // TrackingService fills this tile from the adapter when the truck doesn't offer 01 42.
-            sb.append("This truck doesn't report it, so the OBD adapter measures the battery at the OBD port (ATRV) instead.\n");
+            // TrackingService fills this tile from the PCM's VPWR (22 1172), or the adapter (ATRV),
+            // when the truck doesn't offer 01 42.
+            sb.append("This truck doesn't report the standard reading (01 42). AutoSentry asks the truck's computer "
+                    + "for its battery reading (Ford PID 22 11 72) and uses the OBD adapter's reading at the port (ATRV) "
+                    + "when the computer doesn't answer.\n");
+            String from = LiveReadings.batteryVoltsSource;
+            if (from != null) sb.append("Reading now from: ").append(from).append(".\n");
         } else if (def.request() != null) {
             sb.append("Asked of the truck: ").append(def.request()).append("\n");
         }
@@ -1152,6 +1165,14 @@ public class MainActivity extends AppCompatActivity {
         updateTiles();
     }
 
+    /** Sets gauges per row so they all fit under the header (TileFit); the zoom setting is the fewest. */
+    private void fitTiles() {
+        int height = tabViews[TAB_DASHBOARD].getHeight() - gridTiles.getTop() - dp(4);
+        int columns = TileFit.columnsToFit(tiles.size(), AppSettings.getTileColumns(this),
+                gridTiles.getWidth(), height);
+        if (columns != gridTiles.getColumnCount()) gridTiles.setColumnCount(columns);
+    }
+
     /** Zoom buttons: fewer columns mean larger gauges. */
     private void changeTileColumns(int delta) {
         int now = AppSettings.getTileColumns(this);
@@ -1192,10 +1213,14 @@ public class MainActivity extends AppCompatActivity {
     }
 
     private GridLayout.LayoutParams gridParams() {
+        return tileParams(dp(3));
+    }
+
+    /** How each gauge sits in the dashboard grid: an equal share of the row's width. */
+    static GridLayout.LayoutParams tileParams(int margin) {
         GridLayout.LayoutParams lp = new GridLayout.LayoutParams(
                 GridLayout.spec(GridLayout.UNDEFINED, 1f), GridLayout.spec(GridLayout.UNDEFINED, 1f));
         lp.width = 0;
-        int margin = dp(3);
         lp.setMargins(margin, margin, margin, margin);
         return lp;
     }

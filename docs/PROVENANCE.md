@@ -80,18 +80,30 @@ Ford readings are Mode 22 to the PCM (`C4 10 F1`):
 | `22 13 10` | Engine oil temp | (A*256+B)/100 - 40 °C | ScanGauge X-Gauge code (public forum posts); shulltronics OBD-trucker / obd_trucker | Published |
 | `22 14 46` | Injection control pressure | (A*256+B) x 0.56 psi (sources: 0.56 to 0.57) | ScanGauge X-Gauge; obd_trucker | Published |
 | `22 14 34` | IPR duty | A x 100/255 % | ScanGauge X-Gauge; obd_trucker | Published |
-| `22 14 40` | MAP, absolute | (A*256+B) x 0.03625 psi | obd_trucker (one author) | Unverified |
-| `22 14 42` | BARO | (A*256+B) x 0.03625 psi | obd_trucker | Unverified |
+| `22 14 40` | MAP, absolute. Also asked for the manifold pressure tile (`01 0B`) when the truck doesn't offer it | (A*256+B) x 0.03625 psi | obd_trucker (one author); the PID number is also in Tugly's 2016 7.3L list (https://www.ford-trucks.com/forums/1418783-7-3l-pids-for-2016-torque-pro-and-others.html) | Unverified |
+| `22 14 42` | BARO. Also asked for the barometric tile (`01 33`) when the truck doesn't offer it | (A*256+B) x 0.03625 psi | obd_trucker; the PID number is also in Tugly's 2016 7.3L list (same thread) | Unverified |
 | `22 14 45` | Exhaust back pressure, absolute | (A*256+B) x 0.03625 psi | obd_trucker | Unverified |
 | `22 14 10` | Fuel pulse width | (A*256+B) x 0.008 ms (a x0.004 claim exists) | obd_trucker | Unverified |
 | `22 14 12` | Mass fuel desired | (A*256+B)/16 mg/stroke | obd_trucker | Unverified |
 | `22 11 BD` | Trans fluid temp | (A*256+B) x -0.0036 + 212.98 °F | OBD-trucker, curve fitted on a 1996 E4OD | Unverified; may not hold for the 4R100 |
+| `22 16 E0` | Intake air temp, for the intake air temp tile when the truck doesn't offer `01 0F` | A x 9/5 - 38 °F (one byte) | Torque custom PID `2216E0`, header `C410F1`, posted as "IAT/MAT" in the 7.3L forum (Pikachu, 2014-11-15, https://www.ford-trucks.com/forums/1322163-updated-torque-pids-5.html). One author; truck year not stated. Other posters' IAT codes (`2216A8`, `2203CA`) were reported not working (https://www.ford-trucks.com/forums/1552307-what-pid-for-iat-and-mat-are-you-using-that-works.html) | Unverified. Cold-soaked with key on, it should read close to the outside temperature |
+| `22 11 72` | Battery voltage (VPWR), for the battery tile when the truck doesn't offer `01 42` | A / 16 V (one byte; tops out at 15.94 V) | PID number and name: 1995 Ford EEC-V shop manual as transcribed in github.com/twhitehead/notes-obd2elm327edb ("1172 VPWR Vehicle Power, VOLTS"). Request and formula: public ford-trucks.com posts, Torque custom PID `221172`, `A/16`, range 0-16 (JESTERxHEAD, 2011-06-08, https://www.ford-trucks.com/forums/1073405-torque-app-ford-extended-pids.html) and the same PID and formula from a 2001 7.3L owner (73z28cam, 2025-09-08, https://www.ford-trucks.com/forums/1792523-battery-voltage-in-torque-pro.html) | Unverified. When the PCM doesn't answer, the tile uses the adapter's `ATRV` and the PCM is asked again every 30 s |
 
 Calculated in the app: Boost = manifold pressure (`01 0B`) minus outside air pressure
 (`22 14 42` when it answers, otherwise the manifold pressure seen with the engine stopped
 this key cycle). No value is shown when neither is available.
 
 ### Asked for, but not available
+
+The standard readings below show "this truck doesn't report it" on a 7.3L whose PCM doesn't
+offer them, because no public source gives a Ford PID and formula for them on this PCM:
+engine load (`04`), throttle (`11`, `45`, `4C`), accelerator pedal (`49`, `4A`, `5A`),
+mass air flow (`10`; the 7.3L has no MAF), fuel rate (`5E`), fuel and rail pressure (`0A`, `23`),
+fuel level (`2F`), ambient air temp (`46`), engine run time (`1F`), coolant temp (`05`, see
+`1139` under "Do not ship" in FORD_73_PIDS_AND_KOEO.md), absolute load (`43`), EGR (`2C`, `2D`),
+torque (`61`, `62`, `63`) and the since-codes-cleared counters (`21`, `30`, `31`, `4E`).
+A 2014 forum post sets up an accelerator pedal gauge on the 7.3L but gives no Ford PID number
+(djed, https://www.ford-trucks.com/forums/1322163-updated-torque-pids-5.html).
 
 | Reading | Why it isn't in the catalog |
 |---|---|

@@ -86,6 +86,7 @@ Ford readings are Mode 22 to the PCM (`C4 10 F1`):
 | `22 14 10` | Fuel pulse width | (A*256+B) x 0.008 ms (a x0.004 claim exists) | obd_trucker | Unverified |
 | `22 14 12` | Mass fuel desired | (A*256+B)/16 mg/stroke | obd_trucker | Unverified |
 | `22 11 BD` | Trans fluid temp | (A*256+B) x -0.0036 + 212.98 °F | OBD-trucker, curve fitted on a 1996 E4OD | Unverified; may not hold for the 4R100 |
+| `22 11 72` | Battery voltage (VPWR), for the battery tile when the truck doesn't offer `01 42` | A / 16 V (one byte; tops out at 15.94 V) | PID number and name: 1995 Ford EEC-V shop manual as transcribed in github.com/twhitehead/notes-obd2elm327edb ("1172 VPWR Vehicle Power, VOLTS"). Request and formula: public ford-trucks.com posts, Torque custom PID `221172`, `A/16`, range 0-16 (JESTERxHEAD, 2011-06-08, https://www.ford-trucks.com/forums/1073405-torque-app-ford-extended-pids.html) and the same PID and formula from a 2001 7.3L owner (73z28cam, 2025-09-08, https://www.ford-trucks.com/forums/1792523-battery-voltage-in-torque-pro.html) | Unverified. When the PCM doesn't answer, the tile uses the adapter's `ATRV` and the PCM is asked again every 30 s |
 
 Calculated in the app: Boost = manifold pressure (`01 0B`) minus outside air pressure
 (`22 14 42` when it answers, otherwise the manifold pressure seen with the engine stopped

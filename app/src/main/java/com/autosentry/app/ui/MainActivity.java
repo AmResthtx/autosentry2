@@ -1197,10 +1197,14 @@ public class MainActivity extends AppCompatActivity {
     }
 
     private GridLayout.LayoutParams gridParams() {
+        return tileParams(dp(3));
+    }
+
+    /** How each gauge sits in the dashboard grid: an equal share of the row's width. */
+    static GridLayout.LayoutParams tileParams(int margin) {
         GridLayout.LayoutParams lp = new GridLayout.LayoutParams(
                 GridLayout.spec(GridLayout.UNDEFINED, 1f), GridLayout.spec(GridLayout.UNDEFINED, 1f));
         lp.width = 0;
-        int margin = dp(3);
         lp.setMargins(margin, margin, margin, margin);
         return lp;
     }
